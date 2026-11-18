@@ -31,6 +31,35 @@ The cache and build output are ignored by git.
 Requirements: Linux x86_64, Docker, ~2 GB free disk space, network access
 for the first build.
 
+## RPM package
+
+`make filc-rpm` builds the `nginx-filc` RPM with the same Fil-C toolchain and
+configure options. It uses `nginx-filc.spec`, which:
+
+- applies the Fedora downstream patches and verifies the upstream tarball
+  signature, like the regular package;
+- bundles `ld-fil1-x86_64.so`, the Fil-C runtime, and the Fil-C versions of
+  libc, OpenSSL, PCRE2, zlib and libxcrypt in `/usr/lib64/nginx-filc`;
+- rewrites the binary's ELF interpreter and runpath with `patchelf` so it
+  loads those libraries instead of `/opt/fil`;
+- uses separate paths and names (`nginx-filc`, `/etc/nginx-filc`,
+  `nginx-filc.service`, `/var/log/nginx-filc`, ...) so it can coexist with
+  the regular `nginx` package;
+- sets `AutoReqProv: no` because the bundled libraries must not turn into
+  dependencies on the system versions.
+
+Output is written to `filc-rpm/`.
+
+```sh
+make filc-rpm
+sudo dnf install ./filc-rpm/nginx-filc-1.31.9-1.fc43.x86_64.rpm
+```
+
+The installed package does not need `/opt/fil`; the build machine is the only
+place that needs the Fil-C toolchain. This was verified in a clean
+`fedora:43` container with no `/opt/fil`: `nginx-filc -V` reports the Fil-C
+build, `nginx-filc -t` succeeds, and the server returns HTTP 200.
+
 ## Build configuration
 
 The build mirrors the Fedora package's configure options as closely as the

@@ -41,6 +41,42 @@ Output is written to `build/filc/`. See `filc/README.md` for the enabled
 modules, the options that must be disabled (file AIO, PCRE2 JIT, modules
 whose libraries are not in `/opt/fil`), and run instructions.
 
+### The `nginx-filc` RPM
+
+`make filc-rpm` builds a self-contained `nginx-filc` package from the same
+source and flags used by `nginx-filc.spec`:
+
+```sh
+make filc-rpm
+```
+
+The result is written to `filc-rpm/`. The package installs the Fil-C runtime
+and the Fil-C versions of OpenSSL, PCRE2, zlib, libxcrypt and the C library
+into the private directory `/usr/lib64/nginx-filc`, so it does **not** need
+`/opt/fil` on the target system. It uses its own binary, configuration,
+service and paths:
+
+| Item | Value |
+| --- | --- |
+| Package | `nginx-filc` |
+| Binary | `/usr/bin/nginx-filc` |
+| Config | `/etc/nginx-filc/nginx.conf` |
+| Service | `nginx-filc.service` |
+| User | `nginx-filc` |
+| Logs | `/var/log/nginx-filc/` |
+| State | `/var/lib/nginx-filc/` |
+| Runtime libraries | `/usr/lib64/nginx-filc/` |
+
+Install it with:
+
+```sh
+sudo dnf install ./filc-rpm/nginx-filc-1.31.9-1.fc43.x86_64.rpm
+sudo systemctl enable --now nginx-filc
+```
+
+The regular `nginx` package can stay installed, but do not run both services
+on the same addresses.
+
 ## Package layout
 
 The package produces the same binary packages as Fedora 43:

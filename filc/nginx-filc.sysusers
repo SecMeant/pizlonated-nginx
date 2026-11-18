@@ -1,0 +1,3 @@
+#Type Name       ID             GECOS                       Home directory     Shell
+g nginx-filc -
+u nginx-filc - "Nginx (Fil-C) web server" /var/lib/nginx-filc /sbin/nologin
