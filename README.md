@@ -24,6 +24,22 @@ Only the upstream version and the necessary downstream patch refreshes differ.
 | `README.dynamic`, `instance.conf`, `nginx-logo.png` | Documentation and data files |
 | `sources` | SHA-512 checksums in dist-git `sources` format |
 | `rpms/` | Prebuilt RPMs and SRPM |
+| `filc/` | Build nginx with the Fil-C memory-safe compiler |
+
+## Building with Fil-C
+
+The `filc/` directory and the `make filc` target build the same nginx
+source and Fedora patches with [Fil-C](https://fil-c.org) instead of GCC.
+The build uses Fil-C's `/opt/fil` distribution and links nginx against
+Fil-C-built OpenSSL, PCRE2, and zlib.
+
+```sh
+make filc
+```
+
+Output is written to `build/filc/`. See `filc/README.md` for the enabled
+modules, the options that must be disabled (file AIO, PCRE2 JIT, modules
+whose libraries are not in `/opt/fil`), and run instructions.
 
 ## Package layout
 
