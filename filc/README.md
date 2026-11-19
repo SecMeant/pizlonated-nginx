@@ -31,10 +31,11 @@ The cache and build output are ignored by git.
 Requirements: Linux x86_64, Docker, ~2 GB free disk space, network access
 for the first build.
 
-## RPM package
+## RPM packages
 
-`make filc-rpm` builds the `nginx-filc` RPM with the same Fil-C toolchain and
-configure options. It uses `nginx-filc.spec`, which:
+`make filc-rpm` builds a Fil-C version of the standard Fedora nginx package
+set with the same `nginx.spec`, using `rpmbuild --with filc`. The Fil-C build
+mode:
 
 - applies the Fedora downstream patches and verifies the upstream tarball
   signature, like the regular package;
@@ -42,23 +43,35 @@ configure options. It uses `nginx-filc.spec`, which:
   libc, OpenSSL, PCRE2, zlib and libxcrypt in `/usr/lib64/nginx-filc`;
 - rewrites the binary's ELF interpreter and runpath with `patchelf` so it
   loads those libraries instead of `/opt/fil`;
-- uses separate paths and names (`nginx-filc`, `/etc/nginx-filc`,
-  `nginx-filc.service`, `/var/log/nginx-filc`, ...) so it can coexist with
-  the regular `nginx` package;
-- sets `AutoReqProv: no` because the bundled libraries must not turn into
-  dependencies on the system versions.
+- keeps the normal `nginx`, `nginx-core`, `nginx-filesystem` names, paths,
+  user and service, so the packages replace Fedora's nginx;
+- omits the dynamic module subpackages, whose libraries are not available in
+  `/opt/fil`;
+- disables automatic dependency generation for `nginx-core`, since the
+  bundled libraries must not become dependencies on the system versions.
 
-Output is written to `filc-rpm/`.
+`nginx-mimetypes` is a noarch data subpackage of Fedora's `mailcap` source
+package. It contains no compiled code, so `filc/build-rpm.sh` rebuilds the
+Fedora 43 source package unchanged.
+
+Output is written to `filc-rpm/`:
+
+```
+nginx-1.31.9-1.fc43.x86_64.rpm
+nginx-core-1.31.9-1.fc43.x86_64.rpm
+nginx-filesystem-1.31.9-1.fc43.noarch.rpm
+nginx-mimetypes-2.1.54-9.fc43.noarch.rpm
+```
 
 ```sh
 make filc-rpm
-sudo dnf install ./filc-rpm/nginx-filc-1.31.9-1.fc43.x86_64.rpm
+sudo dnf install ./filc-rpm/nginx-*.rpm
 ```
 
-The installed package does not need `/opt/fil`; the build machine is the only
+The installed packages do not need `/opt/fil`; the build machine is the only
 place that needs the Fil-C toolchain. This was verified in a clean
-`fedora:43` container with no `/opt/fil`: `nginx-filc -V` reports the Fil-C
-build, `nginx-filc -t` succeeds, and the server returns HTTP 200.
+`fedora:43` container with no `/opt/fil`: `nginx -V` reports the Fil-C build,
+`nginx -t` succeeds, and the server returns HTTP 200.
 
 ## Build configuration
 

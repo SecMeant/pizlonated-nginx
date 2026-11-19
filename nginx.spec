@@ -5,19 +5,40 @@
 %global  _hardened_build     1
 %global  nginx_user          nginx
 
+# Build nginx with the Fil-C memory-safe compiler instead of GCC.
+# Enable with: rpmbuild --with filc ...
+%bcond_with filc
+
+%if %{with filc}
+%global filc_root       /opt/fil
+%global filc_libdir     %{_libdir}/nginx-filc
+# Fil-C objects carry no GNU build-id, so the distro debuginfo machinery and
+# strip helpers cannot process them.  Stripping can also invalidate Fil-C's
+# runtime metadata.
+%global debug_package   %{nil}
+%global _build_id_links none
+%global __strip         /bin/true
+%global __objcopy       /bin/true
+%endif
+
 # Disable strict symbol checks in the link editor.
 # See: https://src.fedoraproject.org/rpms/redhat-rpm-config/c/078af19
 %undefine _strict_symbol_defs_build
 
 %if 0%{?fedora} || 0%{?epel} == 8
+%if %{with filc}
+%bcond_with geoip
+%else
 %bcond_without geoip
+%endif
 %else
 %bcond_with geoip
 %endif
 
 # nginx gperftools support should be disabled for RHEL >= 8
 # see: https://bugzilla.redhat.com/show_bug.cgi?id=1931402
-%if 0%{?rhel} >= 8
+# Fil-C also does not ship gperftools.
+%if 0%{?rhel} >= 8 || %{with filc}
 %global with_gperftools 0
 %else
 # gperftools exists only on selected arches
@@ -28,7 +49,11 @@
 %endif
 %endif
 
+%if %{with filc}
+%global with_aio 0
+%else
 %global with_aio 1
+%endif
 
 %if 0%{?fedora} > 40 || 0%{?rhel} > 9
 %bcond_with engine
@@ -68,7 +93,11 @@ Version:           1.31.9
 Release:           1%{?dist}
 
 Summary:           A high performance web server and reverse proxy server
+%if %{with filc}
+License:           BSD-2-Clause AND Apache-2.0 AND LGPL-2.1-or-later AND Zlib
+%else
 License:           BSD-2-Clause
+%endif
 URL:               https://nginx.org
 
 Source0:           https://nginx.org/download/nginx-%{version}.tar.gz
@@ -91,6 +120,18 @@ Source20:          nginx.tmpfiles
 Source102:         nginx-logo.png
 Source200:         README.dynamic
 Source220:         instance.conf
+
+%if %{with filc}
+Source30:          LICENSE.fil-c
+Source31:          LICENSE.openssl
+Source32:          LICENSE.pcre2
+Source33:          LICENSE.zlib
+Source34:          LICENSE.libxcrypt
+Source35:          LICENSE.glibc
+# The bundled Fil-C runtime and libraries must not generate dependencies on
+# the system copies of libc, libssl, etc.
+AutoReqProv:       no
+%endif
 
 # removes -Werror in upstream build scripts.  -Werror conflicts with
 # -D_FORTIFY_SOURCE=2 causing warnings to turn into errors.
@@ -148,10 +189,15 @@ memory usage.
 
 %package core
 Summary: nginx minimal core
+%if %{with filc}
+AutoReqProv:       no
+%endif
 %if 0%{?with_mailcap_mimetypes}
 Requires:          nginx-mimetypes
 %endif
+%if %{without filc}
 Requires:          openssl%{?openssl_pkgversion}-libs
+%endif
 Requires(pre):     nginx-filesystem
 Conflicts:         nginx < 1:1.20.2-4
 # For external nginx modules
@@ -160,6 +206,7 @@ Provides:          nginx(abi) = %{nginx_abiversion}
 %description core
 nginx minimal core
 
+%if %{without filc}
 %package all-modules
 Summary:           A meta package that installs all available Nginx modules
 BuildArch:         noarch
@@ -176,6 +223,7 @@ Requires:          nginx-mod-stream = %{epoch}:%{version}-%{release}
 
 %description all-modules
 Meta package that installs all available nginx modules.
+%endif
 
 %package filesystem
 Summary:           The basic directory layout for the Nginx server
@@ -189,6 +237,7 @@ The nginx-filesystem package contains the basic directory layout
 for the Nginx server including the correct permissions for the
 directories.
 
+%if %{without filc}
 %if %{with geoip}
 %package mod-http-geoip
 Summary:           Nginx HTTP geoip module
@@ -275,6 +324,7 @@ BuildRequires:     zlib-devel
 
 %description mod-devel
 %{summary}.
+%endif
 
 
 %prep
@@ -311,6 +361,73 @@ mv ../%{name}-%{version}-%{release}-src .
 # nginx does not utilize a standard configure script.  It has its own
 # and the standard configure options cause the nginx configure script
 # to error out.
+%if %{with filc}
+# The rpm build macros export GCC/annobin hardening flags which Fil-C's
+# clang-based toolchain does not understand.  Fil-C provides its own
+# instrumentation instead.
+unset CFLAGS CXXFLAGS FFLAGS FCFLAGS LDFLAGS LT_SYS_LIBRARY_PATH
+export PATH=%{filc_root}/bin:$PATH
+
+if [ ! -x %{filc_root}/bin/filcc ]; then
+  echo "error: Fil-C compiler not found at %{filc_root}/bin/filcc" >&2
+  echo "Build with the Fil-C /opt/fil tree mounted at /opt/fil." >&2
+  exit 1
+fi
+
+# File AIO (io_setup) and PCRE2 JIT are unsupported by Fil-C.  GeoIP, image
+# filter, Perl, XSLT and gperftools need libraries that /opt/fil does not
+# ship, so those modules are omitted.  Mail and stream are built statically
+# because this package set does not ship separate module subpackages.
+if ! ./configure \
+    --prefix=%{_datadir}/nginx \
+    --sbin-path=%{_sbindir}/nginx \
+    --modules-path=%{nginx_moduledir} \
+    --conf-path=%{_sysconfdir}/nginx/nginx.conf \
+    --error-log-path=%{_localstatedir}/log/nginx/error.log \
+    --http-log-path=%{_localstatedir}/log/nginx/access.log \
+    --http-client-body-temp-path=%{_localstatedir}/lib/nginx/tmp/client_body \
+    --http-proxy-temp-path=%{_localstatedir}/lib/nginx/tmp/proxy \
+    --http-fastcgi-temp-path=%{_localstatedir}/lib/nginx/tmp/fastcgi \
+    --http-uwsgi-temp-path=%{_localstatedir}/lib/nginx/tmp/uwsgi \
+    --http-scgi-temp-path=%{_localstatedir}/lib/nginx/tmp/scgi \
+    --pid-path=/run/nginx.pid \
+    --lock-path=/run/lock/subsys/nginx \
+    --user=%{nginx_user} \
+    --group=%{nginx_user} \
+    --with-compat \
+    --with-http_addition_module \
+    --with-http_auth_request_module \
+    --with-http_dav_module \
+    --with-http_degradation_module \
+    --with-http_flv_module \
+    --with-http_gunzip_module \
+    --with-http_gzip_static_module \
+    --with-http_mp4_module \
+    --with-http_random_index_module \
+    --with-http_realip_module \
+    --with-http_secure_link_module \
+    --with-http_slice_module \
+    --with-http_ssl_module \
+    --with-http_stub_status_module \
+    --with-http_sub_module \
+    --with-http_v2_module \
+    --with-http_v3_module \
+    --with-mail \
+    --with-mail_ssl_module \
+    --with-pcre \
+    --with-stream \
+    --with-stream_realip_module \
+    --with-stream_ssl_module \
+    --with-stream_ssl_preread_module \
+    --with-threads \
+    --with-cc=%{filc_root}/bin/filcc \
+    --with-cc-opt="-O2 -g" \
+    --with-ld-opt=""; then
+  : configure failed
+  cat objs/autoconf.err
+  exit 1
+fi
+%else
 if ! ./configure \
     --prefix=%{_datadir}/nginx \
     --sbin-path=%{_sbindir}/nginx \
@@ -380,12 +497,50 @@ if ! ./configure \
   cat objs/autoconf.err
   exit 1
 fi
+%endif
 
 %make_build
 
 
 %install
 %make_install INSTALLDIRS=vendor
+
+%if %{with filc}
+# Relocate the Fil-C runtime and the libraries nginx uses into a private
+# directory so the package does not depend on /opt/fil on the target system.
+%{filc_root}/bin/patchelf \
+    --set-interpreter %{filc_libdir}/ld-fil1-x86_64.so \
+    --set-rpath %{filc_libdir} \
+    %{buildroot}%{_sbindir}/nginx
+
+install -d %{buildroot}%{filc_libdir}
+for lib in \
+    ld-fil1-x86_64.so \
+    libc.so.6666 \
+    libpizlo.so \
+    libyolocimpl.so \
+    libyolomimpl.so \
+    libssl.so.3 \
+    libcrypto.so.3 \
+    libpcre2-8.so.0 \
+    libz.so.1 \
+    libcrypt.so.2
+do
+    install -m 0755 %{filc_root}/lib/$lib %{buildroot}%{filc_libdir}/$lib
+done
+
+install -d %{buildroot}%{_licensedir}/nginx-core
+for lic in \
+    %{SOURCE30}:LICENSE.fil-c \
+    %{SOURCE31}:LICENSE.openssl \
+    %{SOURCE32}:LICENSE.pcre2 \
+    %{SOURCE33}:LICENSE.zlib \
+    %{SOURCE34}:LICENSE.libxcrypt \
+    %{SOURCE35}:LICENSE.glibc
+do
+    install -m 0644 "${lic%%:*}" %{buildroot}%{_licensedir}/nginx-core/"${lic##*:}"
+done
+%endif
 
 find %{buildroot} -type f -name .packlist -exec rm -f '{}' \;
 find %{buildroot} -type f -name perllocal.pod -exec rm -f '{}' \;
@@ -454,6 +609,7 @@ for i in ftdetect ftplugin indent syntax; do
         %{buildroot}%{_datadir}/vim/vimfiles/${i}/nginx.vim
 done
 
+%if %{without filc}
 %if %{with geoip}
 echo 'load_module "%{nginx_moduledir}/ngx_http_geoip_module.so";' \
     > %{buildroot}%{nginx_moduleconfdir}/mod-http-geoip.conf
@@ -484,6 +640,7 @@ sed -e "s|@@NGINX_ABIVERSION@@|%{nginx_abiversion}|g" \
     %{SOURCE15} > %{buildroot}%{_rpmmacrodir}/macros.nginxmods
 ## Install dependency generator
 install -Dpm0644 %{SOURCE16} %{buildroot}%{_fileattrsdir}/nginxmods.attr
+%endif
 
 # install http-ssl-pass-dialog
 mkdir -p %{buildroot}%{_libexecdir}
@@ -527,7 +684,9 @@ fi
 %{_datadir}/vim/vimfiles/ftplugin/nginx.vim
 %{_datadir}/vim/vimfiles/syntax/nginx.vim
 %{_datadir}/vim/vimfiles/indent/nginx.vim
+%if %{without filc}
 %{_mandir}/man3/nginx.3pm*
+%endif
 %{_mandir}/man8/nginx.8*
 %{_mandir}/man8/nginx-upgrade.8*
 %{_unitdir}/nginx.service
@@ -539,6 +698,16 @@ fi
 %license LICENSE
 %doc CHANGES README.md README.dynamic
 %{_sbindir}/nginx
+%if %{with filc}
+%dir %{filc_libdir}
+%{filc_libdir}/*
+%license %{_licensedir}/nginx-core/LICENSE.fil-c
+%license %{_licensedir}/nginx-core/LICENSE.openssl
+%license %{_licensedir}/nginx-core/LICENSE.pcre2
+%license %{_licensedir}/nginx-core/LICENSE.zlib
+%license %{_licensedir}/nginx-core/LICENSE.libxcrypt
+%license %{_licensedir}/nginx-core/LICENSE.glibc
+%endif
 %config(noreplace) %{_sysconfdir}/nginx/fastcgi.conf
 %config(noreplace) %{_sysconfdir}/nginx/fastcgi.conf.default
 %config(noreplace) %{_sysconfdir}/nginx/fastcgi_params
@@ -564,7 +733,10 @@ fi
 %dir %{nginx_moduledir}
 %dir %{nginx_moduleconfdir}
 
+%if %{without filc}
 %files all-modules
+
+%endif
 
 %files filesystem
 %dir %{_datadir}/nginx
@@ -577,6 +749,7 @@ fi
 %attr(711,root,root) %dir %{_localstatedir}/log/nginx
 %{_sysusersdir}/nginx.conf
 
+%if %{without filc}
 %if %{with geoip}
 %files mod-http-geoip
 %{nginx_moduleconfdir}/mod-http-geoip.conf
@@ -614,6 +787,7 @@ fi
 %{_rpmmacrodir}/macros.nginxmods
 %{_fileattrsdir}/nginxmods.attr
 %{nginx_srcdir}/
+%endif
 
 
 %changelog

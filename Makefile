@@ -83,8 +83,8 @@ filc-rpm: filc-cache
 		-e HOSTGID=$(HOSTGID) \
 		$(IMAGE) bash -lc '\
 			set -e; \
-			dnf install -y rpm-build dnf-plugins-core >/dev/null; \
-			dnf builddep -y /pkg/nginx-filc.spec >/dev/null; \
+			dnf install -y rpm-build dnf-plugins-core make perl-interpreter python3 >/dev/null; \
+			dnf builddep -y /pkg/nginx.spec >/dev/null; \
 			/pkg/filc/build-rpm.sh'
 
 clean:

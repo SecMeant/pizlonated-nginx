@@ -1,22 +1,26 @@
 #!/usr/bin/env bash
 #
-# Build the nginx-filc RPM.
+# Build the Fil-C nginx package set:
+#
+#   nginx, nginx-core, nginx-filesystem
+#   nginx-mimetypes
 #
 # Runs inside a Fedora container with:
-#   /pkg   - this repository (read-only)
+#   /pkg    - this repository (read-only)
 #   /opt/fil - Fil-C 0.687 /opt/fil tree (read-only)
-#   /out   - output directory for RPMs
+#   /out    - output directory for RPMs
 #
 set -euo pipefail
 
 SRC=${SRC:-/pkg}
 OUT=${OUT:-/out}
+RPMBUILD=${RPMBUILD:-rpmbuild}
 
 top=$(mktemp -d)
 trap 'rm -rf "$top"' EXIT
 mkdir -p "$top"/{SOURCES,SPECS,RPMS,SRPMS,BUILD,BUILDROOT}
 
-cp "$SRC/nginx-filc.spec" "$top/SPECS/"
+cp "$SRC/nginx.spec" "$top/SPECS/"
 
 cp "$SRC/nginx-1.31.9.tar.gz" \
    "$SRC/nginx-1.31.9.tar.gz.asc" \
@@ -25,21 +29,39 @@ cp "$SRC/nginx-1.31.9.tar.gz" \
    "$SRC/sb.key" \
    "$SRC/thresh.key" \
    "$SRC"/000*.patch \
+   "$SRC/nginx.service" \
+   "$SRC/nginx@.service" \
+   "$SRC/nginx.conf" \
+   "$SRC/nginx-upgrade" \
+   "$SRC/nginx-ssl-pass-dialog" \
+   "$SRC/nginx.logrotate" \
+   "$SRC/nginx.sysusers" \
+   "$SRC/nginx.tmpfiles" \
+   "$SRC/nginx-logo.png" \
+   "$SRC/README.dynamic" \
+   "$SRC/instance.conf" \
+   "$SRC/macros.nginxmods.in" \
+   "$SRC/nginxmods.attr" \
+   "$SRC"/filc/licenses/LICENSE.* \
    "$top/SOURCES/"
 
-cp "$SRC/filc/nginx-filc.service" \
-   "$SRC/filc/nginx-filc.conf" \
-   "$SRC/filc/nginx-filc.logrotate" \
-   "$SRC/filc/nginx-filc.sysusers" \
-   "$SRC/filc/nginx-filc.tmpfiles" \
-   "$SRC/filc/licenses"/* \
-   "$top/SOURCES/"
+rpmbuild -ba "$top/SPECS/nginx.spec" \
+    --define "_topdir $top" \
+    --with filc
 
-rpmbuild -ba "$top/SPECS/nginx-filc.spec" --define "_topdir $top"
+# nginx-mimetypes is a noarch data subpackage of Fedora's mailcap.  It
+# contains no compiled code, so rebuild the Fedora source package unchanged
+# rather than compiling it with Fil-C.
+cd "$top"
+dnf download --source mailcap
+rpmbuild --rebuild "$top"/mailcap-*.src.rpm --define "_topdir $top"
 
 mkdir -p "$OUT"
-cp "$top"/RPMS/*/*.rpm "$OUT"/
-cp "$top"/SRPMS/*.rpm "$OUT"/
+cp "$top"/RPMS/*/nginx-[0-9]*.rpm "$OUT"/
+cp "$top"/RPMS/*/nginx-core-*.rpm "$OUT"/
+cp "$top"/RPMS/*/nginx-filesystem-*.rpm "$OUT"/
+cp "$top"/RPMS/*/nginx-mimetypes-*.rpm "$OUT"/
+cp "$top"/SRPMS/nginx-*.src.rpm "$OUT"/
 
 if [ -n "${HOSTUID:-}" ] && [ -n "${HOSTGID:-}" ]; then
     chown -R "$HOSTUID:$HOSTGID" "$OUT"

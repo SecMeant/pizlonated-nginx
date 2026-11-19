@@ -41,41 +41,41 @@ Output is written to `build/filc/`. See `filc/README.md` for the enabled
 modules, the options that must be disabled (file AIO, PCRE2 JIT, modules
 whose libraries are not in `/opt/fil`), and run instructions.
 
-### The `nginx-filc` RPM
+### Fil-C RPM set
 
-`make filc-rpm` builds a self-contained `nginx-filc` package from the same
-source and flags used by `nginx-filc.spec`:
+`make filc-rpm` builds the same standard package set with Fil-C:
 
 ```sh
 make filc-rpm
 ```
 
-The result is written to `filc-rpm/`. The package installs the Fil-C runtime
-and the Fil-C versions of OpenSSL, PCRE2, zlib, libxcrypt and the C library
-into the private directory `/usr/lib64/nginx-filc`, so it does **not** need
-`/opt/fil` on the target system. It uses its own binary, configuration,
-service and paths:
+The result is written to `filc-rpm/`:
 
-| Item | Value |
-| --- | --- |
-| Package | `nginx-filc` |
-| Binary | `/usr/bin/nginx-filc` |
-| Config | `/etc/nginx-filc/nginx.conf` |
-| Service | `nginx-filc.service` |
-| User | `nginx-filc` |
-| Logs | `/var/log/nginx-filc/` |
-| State | `/var/lib/nginx-filc/` |
-| Runtime libraries | `/usr/lib64/nginx-filc/` |
+- `nginx-1.31.9-1.fc43.x86_64.rpm`
+- `nginx-core-1.31.9-1.fc43.x86_64.rpm`
+- `nginx-filesystem-1.31.9-1.fc43.noarch.rpm`
+- `nginx-mimetypes-2.1.54-9.fc43.noarch.rpm`
 
-Install it with:
+The packages use the normal Fedora paths and names, so they replace the
+distribution's `nginx` packages. The Fil-C runtime and the Fil-C versions of
+OpenSSL, PCRE2, zlib, libxcrypt and the C library are installed into the
+private directory `/usr/lib64/nginx-filc`; the binary is re-linked against
+them with `patchelf`, so **no `/opt/fil` is needed on the target system**.
+
+`nginx-mimetypes` is a noarch data subpackage of Fedora's `mailcap` package.
+It contains no compiled code, so it is rebuilt unchanged from the Fedora 43
+source package.
+
+Install them with:
 
 ```sh
-sudo dnf install ./filc-rpm/nginx-filc-1.31.9-1.fc43.x86_64.rpm
-sudo systemctl enable --now nginx-filc
+sudo dnf install ./filc-rpm/nginx-*.rpm
+sudo systemctl enable --now nginx
 ```
 
-The regular `nginx` package can stay installed, but do not run both services
-on the same addresses.
+Because these packages have the same names and paths as Fedora's nginx, do
+not install them alongside the distribution packages; `dnf` will replace
+them.
 
 ## Package layout
 
@@ -93,6 +93,11 @@ The package produces the same binary packages as Fedora 43:
 
 `Epoch: 2` is retained from Fedora so this package upgrades cleanly over the
 distribution's `nginx` package.
+
+The Fil-C build (`--with filc`) produces only `nginx`, `nginx-core`,
+`nginx-filesystem` and the separately rebuilt `nginx-mimetypes`. The
+dynamic module subpackages are omitted because their libraries are not
+available in `/opt/fil`.
 
 ## Configure options
 

@@ -1,3 +1,0 @@
-d /var/lib/nginx-filc     770 nginx-filc root -
-d /var/lib/nginx-filc/tmp 770 nginx-filc root -
-d /var/log/nginx-filc     711 root       root -
