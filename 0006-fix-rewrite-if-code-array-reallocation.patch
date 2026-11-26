@@ -1,0 +1,62 @@
+From: nginx-sanitizer <nginx-sanitizer@localhost>
+Date: Fri, 20 Nov 2026 12:00:00 +0100
+Subject: [PATCH] rewrite: avoid pointer arithmetic across reallocated code array
+
+ngx_http_rewrite_if() remembers a pointer to the ngx_http_script_if_code_t
+it pushed onto lcf->codes and, after parsing the inner block, adjusts that
+pointer if parsing grew (and therefore reallocated) the code array:
+
+    if_code = (ngx_http_script_if_code_t *)
+               ((u_char *) if_code + ((u_char *) lcf->codes->elts - elts));
+
+That is undefined behaviour in C: the old and new array elements are
+distinct objects, and adding the difference between the two allocations to
+a pointer into the old one does not produce a valid pointer into the new
+one.  It happened to work with conventional ABIs, but Fil-C tracks pointer
+bounds per allocation and rejects the resulting out-of-bounds pointer when
+if_code->next is written:
+
+    filc safety error: cannot write pointer with ptr >= upper
+    ...
+    src/http/modules/ngx_http_rewrite_module.c:636:19:
+    ngx_http_rewrite_if
+
+Keep the element's byte offset within the array instead, and apply it to
+the new base pointer, so all pointer arithmetic stays inside a single
+allocation.
+---
+ src/http/modules/ngx_http_rewrite_module.c | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/src/http/modules/ngx_http_rewrite_module.c b/src/http/modules/ngx_http_rewrite_module.c
+index 1111111..2222222 100644
+--- a/src/http/modules/ngx_http_rewrite_module.c
++++ b/src/http/modules/ngx_http_rewrite_module.c
+@@ -536,6 +536,7 @@ ngx_http_rewrite_if(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
+     void                         *mconf;
+     char                         *rv;
+     u_char                       *elts;
++    size_t                        if_code_offset;
+     ngx_uint_t                    i;
+     ngx_conf_t                    save;
+     ngx_http_module_t            *module;
+@@ -599,6 +600,7 @@ ngx_http_rewrite_if(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
+     if_code->code = ngx_http_script_if_code;
+ 
+     elts = lcf->codes->elts;
++    if_code_offset = (u_char *) if_code - elts;
+ 
+ 
+     /* the inner directives must be compiled to the same code array */
+@@ -630,7 +632,7 @@ ngx_http_rewrite_if(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
+ 
+     if (elts != lcf->codes->elts) {
+         if_code = (ngx_http_script_if_code_t *)
+-                   ((u_char *) if_code + ((u_char *) lcf->codes->elts - elts));
++                   ((u_char *) lcf->codes->elts + if_code_offset);
+     }
+ 
+     if_code->next = (u_char *) lcf->codes->elts + lcf->codes->nelts
+-- 
+2.47.0
+

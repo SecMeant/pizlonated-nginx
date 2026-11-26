@@ -151,6 +151,40 @@ Patch3:            0004-Disable-ENGINE-support.patch
 # downstream patch - Compile perl module with O2
 Patch4:            0005-Compile-perl-module-with-O2.patch
 
+%if %{with filc}
+# Fil-C patches.  These fix undefined behaviour that Fil-C rejects but
+# that conventional ABIs tolerate, so they are not applied to the regular
+# GCC build.
+#
+# keep the rewrite if-code offset inside the code array when parsing the
+# inner block reallocates it
+Patch5:            0006-fix-rewrite-if-code-array-reallocation.patch
+
+# adjust caller-held script code pointers by offset instead of by the
+# distance between two allocations, for regex and complex-value code
+Patch6:            0007-fix-script-code-array-reallocation.patch
+
+# do not launder pointers through uintptr_t: Fil-C drops the capability
+# when a pointer is stored as an integer and read back, so such a pointer
+# panics with "null object" when dereferenced.  These keep the affected
+# values in pointer-typed fields, or replace the stored pointer with an
+# index.
+Patch7:            0008-script-store-literal-text-as-pointer.patch
+Patch8:            0009-variables-store-prefix-index.patch
+Patch9:            0010-log-store-literal-text-as-pointer.patch
+
+# keep shared-memory slab page links as pointers, and rebuild in-pool
+# addresses from the capability of the shared mapping.  The slab used to
+# store a page pointer with a type tag in uintptr_t, and to turn computed
+# addresses into pointers by casting an integer.
+Patch10:           0011-slab-keep-page-links-as-pointers.patch
+
+# encode pointer-valued variable data for map, split_clients and the
+# stream log literal text; the data field is uintptr_t, which loses the
+# Fil-C capability on the roundtrip
+Patch11:           0012-modules-encode-pointer-variable-data.patch
+%endif
+
 BuildRequires:     make
 BuildRequires:     gcc
 %if 0%{?fedora} > 42
@@ -373,6 +407,10 @@ if [ ! -x %{filc_root}/bin/filcc ]; then
   echo "Build with the Fil-C /opt/fil tree mounted at /opt/fil." >&2
   exit 1
 fi
+
+# Append -filc to the version banner so "nginx -v"/"-V" tells this build
+# apart from the regular package.
+sed -i 's|^#define NGINX_VER\( *\)"nginx/" NGINX_VERSION|#define NGINX_VER\1"nginx/" NGINX_VERSION "-filc"|' src/core/nginx.h
 
 # File AIO (io_setup) and PCRE2 JIT are unsupported by Fil-C.  GeoIP, image
 # filter, Perl, XSLT and gperftools need libraries that /opt/fil does not

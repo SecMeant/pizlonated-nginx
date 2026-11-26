@@ -39,6 +39,8 @@ mode:
 
 - applies the Fedora downstream patches and verifies the upstream tarball
   signature, like the regular package;
+- additionally applies the Fil-C compatibility patches `0006`-`0012`
+  (see below);
 - bundles `ld-fil1-x86_64.so`, the Fil-C runtime, and the Fil-C versions of
   libc, OpenSSL, PCRE2, zlib and libxcrypt in `/usr/lib64/nginx-filc`;
 - rewrites the binary's ELF interpreter and runpath with `patchelf` so it
@@ -72,6 +74,31 @@ The installed packages do not need `/opt/fil`; the build machine is the only
 place that needs the Fil-C toolchain. This was verified in a clean
 `fedora:43` container with no `/opt/fil`: `nginx -V` reports the Fil-C build,
 `nginx -t` succeeds, and the server returns HTTP 200.
+
+## Fil-C compatibility patches
+
+Fil-C enforces C's pointer rules rather than tolerating undefined behaviour,
+so nginx needs seven small fixes that are only applied with `--with filc`:
+
+| Patch | Problem |
+| --- | --- |
+| `0006` | `ngx_http_rewrite_if()` recomputed a pointer by adding the distance between two different code-array allocations; Fil-C rejects the out-of-bounds pointer when the inner block reallocates the array. |
+| `0007` | `ngx_http_script_add_code()` and `ngx_stream_script_add_code()` adjusted caller-held pointers the same way. |
+| `0008` | `ngx_http_script_value_code_t.text_data` held literal text as `uintptr_t`; Fil-C loses the capability when a pointer is stored as an integer, so `if ($x = literal)` and `return <literal>` panicked at request time. |
+| `0009` | Prefix variables (`$arg_*`, `$http_*`, `$cookie_*`, `$sent_http_*`, `$upstream_*`, `$proxy_protocol_tlv_*`) stored `&v[i].name` in the handler's `uintptr_t data`; they now store the variable index. |
+| `0010` | `log_format` literal chunks longer than `sizeof(uintptr_t)` were stored as a pointer in `uintptr_t`; they now use a separate pointer field. |
+| `0011` | The shared-memory slab allocator stored page links with a type tag in `uintptr_t` and turned computed in-pool addresses into pointers by casting; page links are now real pointers and in-pool pointers are rebuilt from the shared mapping's capability. |
+| `0012` | `map`, `split_clients` and their stream variants store a configuration pointer in the variable handler's `uintptr_t data`; encode it in a ptrtable (`ngx_filc_encode`/`ngx_filc_decode`) instead. Also fixes long stream `log_format` literals, like `0010`. |
+
+Without these, a configuration using `if`, `rewrite`/`set`/`return` with
+literal values, common request/header/cookie variables, or a log format with
+long literal text aborts the worker with a Fil-C panic.
+
+Known remaining Fil-C incompatibilities are in code paths that still store
+pointers in `uintptr_t`: the HTTP and stream `geo` modules (including the
+pointer values stored in their radix trees) and the runtime control/data API.
+Configurations that use those directives are not covered by the fixes
+above.
 
 ## Build configuration
 
@@ -125,9 +152,11 @@ The default config returns a test response on port 8080. Edit
 build/filc/sbin/nginx -V
 ```
 
-The build line should report the Fil-C compiler:
+The build line should report the Fil-C compiler and the `-filc` version
+suffix:
 
 ```
+nginx version: nginx/1.31.9-filc
 built by clang 20.1.8 (Fil-C 0.687 git@github.com:pizlonator/fil-c ...)
 ```
 

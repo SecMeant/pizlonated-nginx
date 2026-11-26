@@ -1,0 +1,191 @@
+From: nginx-sanitizer <nginx-sanitizer@localhost>
+Date: Fri, 20 Nov 2026 18:00:00 +0100
+Subject: [PATCH] modules: encode pointer-valued variable data for Fil-C
+
+The map, split_clients and stream variants store a configuration pointer
+in the ngx_http_variable_t/ngx_stream_variable_t data field, which is a
+uintptr_t, and cast it back in the variable handler.  Fil-C drops the
+capability on that roundtrip, so the first request that evaluates such a
+variable panics with "cannot read pointer with null object".
+
+Add ngx_filc_encode()/ngx_filc_decode(), backed by a zptrtable on Fil-C
+and plain casts elsewhere, and use them at the pointer-valued data sites.
+The stream log module also stored long literal chunks as a pointer in
+uintptr_t; keep that pointer in a separate field like the HTTP log module.
+---
+--- a/src/core/ngx_core.h
++++ b/src/core/ngx_core.h
+@@ -118,6 +118,14 @@
+ 
+ void ngx_cpuinfo(void);
+ 
++#ifdef __FILC__
++uintptr_t ngx_filc_encode(void *p);
++void *ngx_filc_decode(uintptr_t u);
++#else
++#define ngx_filc_encode(p)  ((uintptr_t) (p))
++#define ngx_filc_decode(u)  ((void *) (u))
++#endif
++
+ #if (NGX_HAVE_OPENAT)
+ #define NGX_DISABLE_SYMLINKS_OFF        0
+ #define NGX_DISABLE_SYMLINKS_ON         1
+--- a/src/os/unix/ngx_alloc.c
++++ b/src/os/unix/ngx_alloc.c
+@@ -8,6 +8,10 @@
+ #include <ngx_config.h>
+ #include <ngx_core.h>
+ 
++#ifdef __FILC__
++#include <stdfil.h>
++#endif
++
+ 
+ ngx_uint_t  ngx_pagesize;
+ ngx_uint_t  ngx_pagesize_shift;
+@@ -88,3 +92,34 @@
+ }
+ 
+ #endif
++
++#ifdef __FILC__
++
++/*
++ * Several modules keep a configuration pointer in a uintptr_t handler
++ * field.  Fil-C loses the capability when such a pointer is stored as an
++ * integer, so encode it in a ptrtable and decode it on use.  The table is
++ * created while parsing the configuration and inherited by forked workers.
++ */
++
++static zptrtable  *ngx_filc_ptrtable;
++
++
++uintptr_t
++ngx_filc_encode(void *p)
++{
++    if (ngx_filc_ptrtable == NULL) {
++        ngx_filc_ptrtable = zptrtable_new();
++    }
++
++    return (uintptr_t) zptrtable_encode(ngx_filc_ptrtable, p);
++}
++
++
++void *
++ngx_filc_decode(uintptr_t u)
++{
++    return zptrtable_decode(ngx_filc_ptrtable, u);
++}
++
++#endif
+--- a/src/http/modules/ngx_http_map_module.c
++++ b/src/http/modules/ngx_http_map_module.c
+@@ -108,7 +108,7 @@
+ ngx_http_map_variable(ngx_http_request_t *r, ngx_http_variable_value_t *v,
+     uintptr_t data)
+ {
+-    ngx_http_map_ctx_t  *map = (ngx_http_map_ctx_t *) data;
++    ngx_http_map_ctx_t  *map = ngx_filc_decode(data);
+ 
+     ngx_str_t                   val, str;
+     ngx_http_complex_value_t   *cv;
+@@ -233,7 +233,7 @@
+     }
+ 
+     var->get_handler = ngx_http_map_variable;
+-    var->data = (uintptr_t) map;
++    var->data = ngx_filc_encode(map);
+ 
+     pool = ngx_create_pool(NGX_DEFAULT_POOL_SIZE, cf->log);
+     if (pool == NULL) {
+--- a/src/http/modules/ngx_http_split_clients_module.c
++++ b/src/http/modules/ngx_http_split_clients_module.c
+@@ -75,7 +75,7 @@
+ ngx_http_split_clients_variable(ngx_http_request_t *r,
+     ngx_http_variable_value_t *v, uintptr_t data)
+ {
+-    ngx_http_split_clients_ctx_t *ctx = (ngx_http_split_clients_ctx_t *) data;
++    ngx_http_split_clients_ctx_t *ctx = ngx_filc_decode(data);
+ 
+     uint32_t                        hash;
+     ngx_str_t                       val;
+@@ -154,7 +154,7 @@
+     }
+ 
+     var->get_handler = ngx_http_split_clients_variable;
+-    var->data = (uintptr_t) ctx;
++    var->data = ngx_filc_encode(ctx);
+ 
+     if (ngx_array_init(&ctx->parts, cf->pool, 2,
+                        sizeof(ngx_http_split_clients_part_t))
+--- a/src/stream/ngx_stream_map_module.c
++++ b/src/stream/ngx_stream_map_module.c
+@@ -106,7 +106,7 @@
+ ngx_stream_map_variable(ngx_stream_session_t *s, ngx_stream_variable_value_t *v,
+     uintptr_t data)
+ {
+-    ngx_stream_map_ctx_t  *map = (ngx_stream_map_ctx_t *) data;
++    ngx_stream_map_ctx_t  *map = ngx_filc_decode(data);
+ 
+     ngx_str_t                     val, str;
+     ngx_stream_complex_value_t   *cv;
+@@ -231,7 +231,7 @@
+     }
+ 
+     var->get_handler = ngx_stream_map_variable;
+-    var->data = (uintptr_t) map;
++    var->data = ngx_filc_encode(map);
+ 
+     pool = ngx_create_pool(NGX_DEFAULT_POOL_SIZE, cf->log);
+     if (pool == NULL) {
+--- a/src/stream/ngx_stream_split_clients_module.c
++++ b/src/stream/ngx_stream_split_clients_module.c
+@@ -72,8 +72,7 @@
+ ngx_stream_split_clients_variable(ngx_stream_session_t *s,
+     ngx_stream_variable_value_t *v, uintptr_t data)
+ {
+-    ngx_stream_split_clients_ctx_t *ctx =
+-                                       (ngx_stream_split_clients_ctx_t *) data;
++    ngx_stream_split_clients_ctx_t *ctx = ngx_filc_decode(data);
+ 
+     uint32_t                          hash;
+     ngx_str_t                         val;
+@@ -152,7 +151,7 @@
+     }
+ 
+     var->get_handler = ngx_stream_split_clients_variable;
+-    var->data = (uintptr_t) ctx;
++    var->data = ngx_filc_encode(ctx);
+ 
+     if (ngx_array_init(&ctx->parts, cf->pool, 2,
+                        sizeof(ngx_stream_split_clients_part_t))
+--- a/src/stream/ngx_stream_log_module.c
++++ b/src/stream/ngx_stream_log_module.c
+@@ -28,6 +28,7 @@
+     ngx_stream_log_op_getlen_pt  getlen;
+     ngx_stream_log_op_run_pt     run;
+     uintptr_t                    data;
++    u_char                      *text;
+ };
+ 
+ 
+@@ -706,7 +707,7 @@
+         return NULL;
+     }
+ 
+-    return ngx_cpymem(buf, (u_char *) op->data, op->len);
++    return ngx_cpymem(buf, op->text, op->len);
+ }
+ 
+ 
+@@ -1522,7 +1523,7 @@
+                     }
+ 
+                     ngx_memcpy(p, data, len);
+-                    op->data = (uintptr_t) p;
++                    op->text = p;
+                 }
+             }
+         }
+-- 
+2.47.0

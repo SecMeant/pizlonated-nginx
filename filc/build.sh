@@ -26,10 +26,14 @@ cd "$work/nginx-1.31.9"
 
 # Keep the build close to the Fedora package by applying its downstream
 # patches.  They do not touch anything that conflicts with Fil-C.
-for patch in "$SRC"/000*.patch; do
+for patch in "$SRC"/[0-9][0-9][0-9][0-9]-*.patch; do
     echo "applying $(basename "$patch")"
     patch -p1 -s < "$patch"
 done
+
+# Append -filc to the version banner so "nginx -v"/"-V" tells this build
+# apart from a regular nginx build.
+sed -i 's|^#define NGINX_VER\( *\)"nginx/" NGINX_VERSION|#define NGINX_VER\1"nginx/" NGINX_VERSION "-filc"|' src/core/nginx.h
 
 # Fil-C does not support the io_setup(2) syscall used by nginx file AIO,
 # and PCRE2's JIT emits native code at runtime, so both are disabled.

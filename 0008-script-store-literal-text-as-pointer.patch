@@ -1,0 +1,51 @@
+From: nginx-sanitizer <nginx-sanitizer@localhost>
+Date: Fri, 20 Nov 2026 12:20:00 +0100
+Subject: [PATCH] script: store literal value text as a pointer, not uintptr_t
+
+ngx_http_script_value_code_t.text_data is declared uintptr_t but always
+holds a pointer to the directive's literal text.  Under Fil-C a pointer
+that is stored in an integer and read back from memory has a null
+capability, so the first `if ($var = literal)` or `return <literal>` that
+runs gives:
+
+    filc safety error: cannot read pointer with null object
+    ...
+    ngx_http_script_equal_code
+
+Declare the field as u_char * so the capability is preserved.
+---
+--- a/src/http/ngx_http_script.h
++++ b/src/http/ngx_http_script.h
+@@ -209,7 +209,7 @@
+     ngx_http_script_code_pt     code;
+     uintptr_t                   value;
+     uintptr_t                   text_len;
+-    uintptr_t                   text_data;
++    u_char                     *text_data;
+ } ngx_http_script_value_code_t;
+ 
+ 
+--- a/src/http/ngx_http_script.c
++++ b/src/http/ngx_http_script.c
+@@ -1904,7 +1904,7 @@
+     e->ip += sizeof(ngx_http_script_value_code_t);
+ 
+     e->sp->len = code->text_len;
+-    e->sp->data = (u_char *) code->text_data;
++    e->sp->data = code->text_data;
+ 
+     ngx_log_debug1(NGX_LOG_DEBUG_HTTP, e->request->connection->log, 0,
+                    "http script value: \"%v\"", e->sp);
+--- a/src/http/modules/ngx_http_rewrite_module.c
++++ b/src/http/modules/ngx_http_rewrite_module.c
+@@ -992,7 +992,7 @@
+         val->code = ngx_http_script_value_code;
+         val->value = (uintptr_t) n;
+         val->text_len = (uintptr_t) value->len;
+-        val->text_data = (uintptr_t) value->data;
++        val->text_data = value->data;
+ 
+         return NGX_CONF_OK;
+     }
+-- 
+2.47.0

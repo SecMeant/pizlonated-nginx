@@ -28,7 +28,7 @@ cp "$SRC/nginx-1.31.9.tar.gz" \
    "$SRC/pluknet.key" \
    "$SRC/sb.key" \
    "$SRC/thresh.key" \
-   "$SRC"/000*.patch \
+   "$SRC"/[0-9][0-9][0-9][0-9]-*.patch \
    "$SRC/nginx.service" \
    "$SRC/nginx@.service" \
    "$SRC/nginx.conf" \

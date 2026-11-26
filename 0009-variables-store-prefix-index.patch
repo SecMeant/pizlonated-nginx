@@ -1,0 +1,201 @@
+From: nginx-sanitizer <nginx-sanitizer@localhost>
+Date: Fri, 20 Nov 2026 12:25:00 +0100
+Subject: [PATCH] variables: identify prefix variables by index, not pointer
+
+When a variable like $arg_x, $http_x, $cookie_x, $sent_http_x,
+$upstream_http_x or $proxy_protocol_tlv_x is resolved, its handler data
+is set to &v[i].name cast to uintptr_t.  The capability of that pointer
+is lost when it is stored as an integer, so the handler panics on the
+first request with:
+
+    filc safety error: cannot read pointer with null object
+    ...
+    ngx_http_variable_argument
+
+Store the index of the variable in cmcf->variables instead, and have the
+prefix handlers look the name up from the request's main configuration.
+No pointer is laundered through an integer.
+---
+--- a/src/http/ngx_http_variables.h
++++ b/src/http/ngx_http_variables.h
+@@ -54,6 +54,9 @@
+ ngx_http_variable_value_t *ngx_http_get_flushed_variable(ngx_http_request_t *r,
+     ngx_uint_t index);
+ 
++ngx_str_t *ngx_http_variable_prefix_name(ngx_http_request_t *r,
++    uintptr_t data);
++
+ ngx_http_variable_value_t *ngx_http_get_variable(ngx_http_request_t *r,
+     ngx_str_t *name, ngx_uint_t key);
+ 
+--- a/src/http/ngx_http_variables.c
++++ b/src/http/ngx_http_variables.c
+@@ -901,11 +901,25 @@
+ }
+ 
+ 
++ngx_str_t *
++ngx_http_variable_prefix_name(ngx_http_request_t *r, uintptr_t data)
++{
++    ngx_http_core_main_conf_t  *cmcf;
++    ngx_http_variable_t        *v;
++
++    cmcf = ngx_http_get_module_main_conf(r, ngx_http_core_module);
++    v = cmcf->variables.elts;
++
++    return &v[data].name;
++}
++
++
+ static ngx_int_t
+ ngx_http_variable_unknown_header_in(ngx_http_request_t *r,
+     ngx_http_variable_value_t *v, uintptr_t data)
+ {
+-    return ngx_http_variable_unknown_header(r, v, (ngx_str_t *) data,
++    return ngx_http_variable_unknown_header(r, v,
++                                            ngx_http_variable_prefix_name(r, data),
+                                             &r->headers_in.headers.part,
+                                             sizeof("http_") - 1);
+ }
+@@ -915,7 +929,8 @@
+ ngx_http_variable_unknown_header_out(ngx_http_request_t *r,
+     ngx_http_variable_value_t *v, uintptr_t data)
+ {
+-    return ngx_http_variable_unknown_header(r, v, (ngx_str_t *) data,
++    return ngx_http_variable_unknown_header(r, v,
++                                            ngx_http_variable_prefix_name(r, data),
+                                             &r->headers_out.headers.part,
+                                             sizeof("sent_http_") - 1);
+ }
+@@ -925,7 +940,8 @@
+ ngx_http_variable_unknown_trailer_out(ngx_http_request_t *r,
+     ngx_http_variable_value_t *v, uintptr_t data)
+ {
+-    return ngx_http_variable_unknown_header(r, v, (ngx_str_t *) data,
++    return ngx_http_variable_unknown_header(r, v,
++                                            ngx_http_variable_prefix_name(r, data),
+                                             &r->headers_out.trailers.part,
+                                             sizeof("sent_trailer_") - 1);
+ }
+@@ -1081,7 +1097,7 @@
+ ngx_http_variable_cookie(ngx_http_request_t *r, ngx_http_variable_value_t *v,
+     uintptr_t data)
+ {
+-    ngx_str_t *name = (ngx_str_t *) data;
++    ngx_str_t *name = ngx_http_variable_prefix_name(r, data);
+ 
+     ngx_str_t  cookie, s;
+ 
+@@ -1109,7 +1125,7 @@
+ ngx_http_variable_argument(ngx_http_request_t *r, ngx_http_variable_value_t *v,
+     uintptr_t data)
+ {
+-    ngx_str_t *name = (ngx_str_t *) data;
++    ngx_str_t *name = ngx_http_variable_prefix_name(r, data);
+ 
+     u_char     *arg;
+     size_t      len;
+@@ -1408,7 +1424,7 @@
+ ngx_http_variable_proxy_protocol_tlv(ngx_http_request_t *r,
+     ngx_http_variable_value_t *v, uintptr_t data)
+ {
+-    ngx_str_t *name = (ngx_str_t *) data;
++    ngx_str_t *name = ngx_http_variable_prefix_name(r, data);
+ 
+     ngx_int_t  rc;
+     ngx_str_t  tlv, value;
+@@ -2847,7 +2863,7 @@
+ 
+         if (av) {
+             v[i].get_handler = av->get_handler;
+-            v[i].data = (uintptr_t) &v[i].name;
++            v[i].data = i;
+             v[i].flags = av->flags;
+ 
+             goto next;
+--- a/src/http/ngx_http_upstream.c
++++ b/src/http/ngx_http_upstream.c
+@@ -6267,9 +6267,10 @@
+         return NGX_OK;
+     }
+ 
+-    return ngx_http_variable_unknown_header(r, v, (ngx_str_t *) data,
+-                                         &r->upstream->headers_in.headers.part,
+-                                         sizeof("upstream_http_") - 1);
++    return ngx_http_variable_unknown_header(r, v,
++                                        ngx_http_variable_prefix_name(r, data),
++                                        &r->upstream->headers_in.headers.part,
++                                        sizeof("upstream_http_") - 1);
+ }
+ 
+ 
+@@ -6282,7 +6283,8 @@
+         return NGX_OK;
+     }
+ 
+-    return ngx_http_variable_unknown_header(r, v, (ngx_str_t *) data,
++    return ngx_http_variable_unknown_header(r, v,
++                                        ngx_http_variable_prefix_name(r, data),
+                                         &r->upstream->headers_in.trailers.part,
+                                         sizeof("upstream_trailer_") - 1);
+ }
+@@ -6292,7 +6294,7 @@
+ ngx_http_upstream_cookie_variable(ngx_http_request_t *r,
+     ngx_http_variable_value_t *v, uintptr_t data)
+ {
+-    ngx_str_t  *name = (ngx_str_t *) data;
++    ngx_str_t  *name = ngx_http_variable_prefix_name(r, data);
+ 
+     ngx_str_t   cookie, s;
+ 
+--- a/src/stream/ngx_stream_variables.h
++++ b/src/stream/ngx_stream_variables.h
+@@ -54,6 +54,9 @@
+ ngx_stream_variable_value_t *ngx_stream_get_flushed_variable(
+     ngx_stream_session_t *s, ngx_uint_t index);
+ 
++ngx_str_t *ngx_stream_variable_prefix_name(ngx_stream_session_t *s,
++    uintptr_t data);
++
+ ngx_stream_variable_value_t *ngx_stream_get_variable(ngx_stream_session_t *s,
+     ngx_str_t *name, ngx_uint_t key);
+ 
+--- a/src/stream/ngx_stream_variables.c
++++ b/src/stream/ngx_stream_variables.c
+@@ -632,11 +632,24 @@
+ }
+ 
+ 
++ngx_str_t *
++ngx_stream_variable_prefix_name(ngx_stream_session_t *s, uintptr_t data)
++{
++    ngx_stream_core_main_conf_t  *cmcf;
++    ngx_stream_variable_t        *v;
++
++    cmcf = ngx_stream_get_module_main_conf(s, ngx_stream_core_module);
++    v = cmcf->variables.elts;
++
++    return &v[data].name;
++}
++
++
+ static ngx_int_t
+ ngx_stream_variable_proxy_protocol_tlv(ngx_stream_session_t *s,
+     ngx_stream_variable_value_t *v, uintptr_t data)
+ {
+-    ngx_str_t *name = (ngx_str_t *) data;
++    ngx_str_t *name = ngx_stream_variable_prefix_name(s, data);
+ 
+     ngx_int_t  rc;
+     ngx_str_t  tlv, value;
+@@ -1293,7 +1306,7 @@
+ 
+         if (av) {
+             v[i].get_handler = av->get_handler;
+-            v[i].data = (uintptr_t) &v[i].name;
++            v[i].data = i;
+             v[i].flags = av->flags;
+ 
+             goto next;
+-- 
+2.47.0

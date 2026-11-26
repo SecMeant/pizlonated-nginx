@@ -1,0 +1,57 @@
+From: nginx-sanitizer <nginx-sanitizer@localhost>
+Date: Fri, 20 Nov 2026 12:10:00 +0100
+Subject: [PATCH] script: keep adjusted code pointers inside the code array
+
+ngx_http_script_add_code() and ngx_stream_script_add_code() adjust a
+caller-held pointer (sc->main, a regex code, a complex-value code) when
+pushing onto the code array reallocates it:
+
+    *p += (u_char *) codes->elts - elts;
+
+That adds the distance between two different allocations to a pointer
+into the old allocation.  It is undefined behaviour in C, and with Fil-C
+the result keeps the old allocation's bounds, so the next dereference of
+the adjusted pointer can panic with "cannot write pointer with ptr >=
+upper" (or the read equivalent).
+
+Recover the element's offset from the old base and apply it to the new
+base instead, so the pointer keeps a capability for the new allocation.
+Leave a NULL pointer alone rather than doing arithmetic on it.
+---
+ src/http/ngx_http_script.c     | 6 ++++--
+ src/stream/ngx_stream_script.c | 6 ++++--
+ 2 files changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/src/http/ngx_http_script.c b/src/http/ngx_http_script.c
+index 3333333..4444444 100644
+--- a/src/http/ngx_http_script.c
++++ b/src/http/ngx_http_script.c
+@@ -815,7 +815,9 @@ ngx_http_script_add_code(ngx_array_t *codes, size_t size, void *code)
+     if (code) {
+         if (elts != codes->elts) {
+             p = code;
+-            *p += (u_char *) codes->elts - elts;
++            if (*p) {
++                *p = (u_char *) codes->elts + ((u_char *) *p - elts);
++            }
+         }
+     }
+ 
+diff --git a/src/stream/ngx_stream_script.c b/src/stream/ngx_stream_script.c
+index 5555555..6666666 100644
+--- a/src/stream/ngx_stream_script.c
++++ b/src/stream/ngx_stream_script.c
+@@ -678,7 +678,9 @@ ngx_stream_script_add_code(ngx_array_t *codes, size_t size, void *code)
+     if (code) {
+         if (elts != codes->elts) {
+             p = code;
+-            *p += (u_char *) codes->elts - elts;
++            if (*p) {
++                *p = (u_char *) codes->elts + ((u_char *) *p - elts);
++            }
+         }
+     }
+ 
+-- 
+2.47.0
+

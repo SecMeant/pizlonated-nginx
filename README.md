@@ -16,7 +16,7 @@ Only the upstream version and the necessary downstream patch refreshes differ.
 | `nginx-1.31.9.tar.gz` | Upstream source |
 | `nginx-1.31.9.tar.gz.asc` | Upstream PGP signature |
 | `*.key` | nginx upstream PGP keys used for source verification |
-| `0001`..`0005*.patch` | Fedora downstream patches, refreshed for 1.31.9 |
+| `0001`..`0012*.patch` | Fedora downstream patches (0001-0005) and Fil-C-specific fixes (0006-0012) |
 | `nginx.service`, `nginx@.service` | systemd units |
 | `nginx.conf`, `nginx.logrotate`, `nginx.sysusers`, `nginx.tmpfiles` | Default configuration |
 | `nginx-upgrade`, `nginx-ssl-pass-dialog` | Fedora helper scripts |
@@ -41,6 +41,12 @@ Output is written to `build/filc/`. See `filc/README.md` for the enabled
 modules, the options that must be disabled (file AIO, PCRE2 JIT, modules
 whose libraries are not in `/opt/fil`), and run instructions.
 
+The Fil-C build also applies patches `0006`-`0012`. They fix undefined
+behaviour that Fil-C rejects but conventional compilers tolerate: pointer
+arithmetic that crosses from one reallocated code array into another, and
+pointers stored in `uintptr_t` (which loses the Fil-C capability). The
+regular GCC build applies only the Fedora patches `0001`-`0005`.
+
 ### Fil-C RPM set
 
 `make filc-rpm` builds the same standard package set with Fil-C:
@@ -57,7 +63,9 @@ The result is written to `filc-rpm/`:
 - `nginx-mimetypes-2.1.54-9.fc43.noarch.rpm`
 
 The packages use the normal Fedora paths and names, so they replace the
-distribution's `nginx` packages. The Fil-C runtime and the Fil-C versions of
+distribution's `nginx` packages. The binary reports its version as
+`nginx/1.31.9-filc`, so `nginx -v`/`-V` distinguishes it from a regular
+build. The Fil-C runtime and the Fil-C versions of
 OpenSSL, PCRE2, zlib, libxcrypt and the C library are installed into the
 private directory `/usr/lib64/nginx-filc`; the binary is re-linked against
 them with `patchelf`, so **no `/opt/fil` is needed on the target system**.
